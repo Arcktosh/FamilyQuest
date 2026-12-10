@@ -1,39 +1,79 @@
 import http from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-mkdirSync('data',{recursive:true});
-const db=new DatabaseSync('data/familyquest.sqlite');
-db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS chores(id TEXT PRIMARY KEY,member TEXT NOT NULL REFERENCES members(id),title TEXT NOT NULL,xp INTEGER NOT NULL CHECK(xp>=0),minutes INTEGER NOT NULL CHECK(minutes>=0),status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','pending','approved')));
-`);
-const page=readFileSync(new URL('./public/index.html',import.meta.url));
-const state=()=>({members:db.prepare("SELECT m.*,COALESCE(SUM(CASE WHEN c.status='approved' THEN c.xp ELSE 0 END),0) xp,COALESCE(SUM(CASE WHEN c.status='approved' THEN c.minutes ELSE 0 END),0) minutes FROM members m LEFT JOIN chores c ON c.member=m.id GROUP BY m.id ORDER BY xp DESC,m.name").all(),chores:db.prepare('SELECT * FROM chores ORDER BY rowid DESC').all()});
-function label(v){if(typeof v!=='string'||!v.trim()||v.length>100)throw Error('Enter a name or title of 1–100 characters');return v.trim()}
-function amount(v){if(!Number.isInteger(v)||v<0||v>1000)throw Error('Rewards must be integers between 0 and 1000');return v}
-async function body(req){let raw='';for await(const c of req){raw+=c;if(raw.length>8192)throw Error('Request too large')}return JSON.parse(raw)}
-const server=http.createServer(async(req,res)=>{
-res.setHeader('X-Content-Type-Options','nosniff');
-res.setHeader('Cache-Control','no-store');
-res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
-const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
-try{
-if(req.method==='GET'&&req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(page)}
-if(req.method==='GET'&&req.url==='/api/state')return send(200,state());
-if(req.method!=='POST'||!['/api/members','/api/chores','/api/transition'].includes(req.url))return send(404,{error:'Not found'});
-if(req.headers['content-type']!=='application/json')return send(415,{error:'JSON required'});
-const b=await body(req);
-if(req.url==='/api/members')db.prepare('INSERT INTO members VALUES (?,?)').run(randomUUID(),label(b.name));
-if(req.url==='/api/chores')db.prepare('INSERT INTO chores(id,member,title,xp,minutes) VALUES (?,?,?,?,?)').run(randomUUID(),b.member,label(b.title),amount(b.xp),amount(b.minutes));
-if(req.url==='/api/transition'){
-const transitions={submit:['open','pending'],approve:['pending','approved'],reject:['pending','open']};
-const pair=Object.hasOwn(transitions,b.action)?transitions[b.action]:null;
-if(!pair)throw Error('Unknown action');
-const result=db.prepare('UPDATE chores SET status=? WHERE id=? AND status=?').run(pair[1],b.id,pair[0]);
-if(!result.changes)return send(409,{error:'Invalid or already applied transition'});
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { openStore, Problem, need } from './lib/store.mjs';
+
+const files={
+  '/':['index.html','text/html; charset=utf-8'],
+  '/app.js':['app.js','text/javascript; charset=utf-8'],
+  '/style.css':['style.css','text/css; charset=utf-8'],
+  '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
+  '/icon.svg':['icon.svg','image/svg+xml'],
+  '/sw.js':['sw.js','text/javascript; charset=utf-8']
+};
+async function body(req){
+  need(req.headers['content-type']?.split(';')[0]==='application/json','JSON required',415);
+  need(!['cross-site'].includes(req.headers['sec-fetch-site']),'Cross-site request rejected',403);
+  let size=0;const chunks=[];
+  for await(const c of req){size+=c.length;if(size>16384)throw new Problem('Request too large',413);chunks.push(c)}
+  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw new Problem('Invalid JSON')}
 }
-return send(200,state());
-}catch(e){return send(400,{error:'Request rejected: '+e.message})}
-});
-server.listen(Number(process.env.PORT||8080),process.env.HOST||'127.0.0.1',()=>console.log('FamilyQuest listening'));
+export function createApp({path=process.env.FQ_DB||'data/familyquest.sqlite',zone=process.env.FQ_TZ||'Africa/Johannesburg',secureCookie=process.env.FQ_SECURE_COOKIE==='1'}={}){
+  const store=openStore(path,zone),attempts=new Map();
+  const cookie=(value,maxAge)=>'fq_session='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+maxAge+(secureCookie?'; Secure':'');
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
+    const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('fq_session='))?.slice(11);
+    try{
+      const url=new URL(req.url,'http://local');
+      if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){
+        const [file,type]=files[url.pathname];res.writeHead(200,{'Content-Type':type});return res.end(readFileSync(new URL('./public/'+file,import.meta.url)));
+      }
+      if(req.method==='GET'&&url.pathname==='/health')return send(200,{ok:true,mode:'simulation'});
+      if(req.method==='POST'&&url.pathname==='/api/login'){
+        const b=await body(req),key=req.socket.remoteAddress||'local',time=Date.now();
+        for(const [k,v] of attempts)if(v.until<=time)attempts.delete(k);
+        const attempt=attempts.get(key)||{count:0,until:time+5*60000};
+        need(attempt.count<10,'Too many login attempts; try again in five minutes',429);
+        attempt.count++;attempts.set(key,attempt);
+        const session=store.login(b?.username,b?.password);attempts.delete(key);
+        res.setHeader('Set-Cookie',cookie(session,604800));return send(200,{ok:true});
+      }
+      if(req.method==='POST'&&url.pathname==='/api/logout'){
+        await body(req);store.logout(token);res.setHeader('Set-Cookie',cookie('',0));return send(200,{ok:true});
+      }
+      const actor=store.authenticate(token);
+      need(actor,'Sign in required',401);
+      if(req.method==='GET'&&url.pathname==='/api/state')return send(200,store.state(actor));
+      if(req.method==='POST'&&url.pathname.startsWith('/api/')){
+        const b=await body(req);
+        const current=store.authenticate(token);need(current,'Sign in required',401);
+        return send(200,store.action(current,url.pathname.slice(5),b));
+      }
+      return send(404,{error:'Not found'});
+    }catch(e){
+      if(e instanceof Problem)return send(e.status,{error:e.message});
+      if(String(e.code||'').startsWith('ERR_SQLITE')&&/UNIQUE constraint/.test(e.message))return send(409,{error:'An entry already exists'});
+      console.error('Request failed:',e.code||e.name);return send(500,{error:'Request failed'});
+    }
+  });
+  server.requestTimeout=15000;server.headersTimeout=10000;
+  return {server,store};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  const path=process.env.FQ_DB||'data/familyquest.sqlite',zone=process.env.FQ_TZ||'Africa/Johannesburg';
+  if(process.argv[2]==='bootstrap'||process.argv[2]==='backup'){
+    const store=openStore(path,zone);
+    try{
+      if(process.argv[2]==='bootstrap'){store.bootstrap(process.argv[4]||'Parent',process.argv[3],process.env.FQ_ADMIN_PASSWORD);console.log('Parent account created')}
+      else{need(process.argv[3],'Provide a new backup destination');store.backup(resolve(process.argv[3]));console.log('Backup created')}
+    }finally{store.close()}
+  }else{
+    const {server,store}=createApp({path,zone});
+    server.listen(Number(process.env.PORT||8080),process.env.HOST||'127.0.0.1',()=>console.log('FamilyQuest (simulation mode) listening'));
+    for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>server.close(()=>{store.close();process.exit(0)}));
+  }
+}

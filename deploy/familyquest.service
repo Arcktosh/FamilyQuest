@@ -1,0 +1,33 @@
+[Unit]
+Description=FamilyQuest household dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=familyquest
+Group=familyquest
+WorkingDirectory=/opt/FamilyQuest
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+Environment=FQ_DB=/var/lib/familyquest/familyquest.sqlite
+Environment=FQ_TZ=Africa/Johannesburg
+Environment=FQ_SECURE_COOKIE=1
+EnvironmentFile=-/etc/familyquest.env
+ExecStart=/usr/bin/node /opt/FamilyQuest/server.mjs
+Restart=on-failure
+RestartSec=3
+StateDirectory=familyquest
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/familyquest
+
+[Install]
+WantedBy=multi-user.target
