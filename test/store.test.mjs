@@ -77,3 +77,14 @@ test('HTTP authentication, cookie flags and cross-site write rejection',async t=
  assert.equal((await fetch(base+'/api/state',{headers})).status,200);
  assert.equal((await fetch(base+'/api/members',{method:'POST',headers:{...headers,'Sec-Fetch-Site':'cross-site'},body:'{}'})).status,403);
 });
+
+test('device binding is parent-only and immutable; disabled devices remain in snapshot',t=>{
+ const {s,c,parent,child}=fixture(t);
+ const device=s.action(parent,'devices',{name:'Xbox',owner:c,kind:'xbox'}).id;
+ assert.throws(()=>s.action(child,'device-binding',{id:device,mac:'02:00:00:00:00:01'}),/Parent/);
+ s.action(parent,'device-binding',{id:device,mac:'02:00:00:00:00:01'});
+ assert.throws(()=>s.action(parent,'device-binding',{id:device,mac:'02:00:00:00:00:02'}),/cannot be replaced/);
+ assert.deepEqual(s.gatewaySnapshot().devices,[{mac:'02:00:00:00:00:01',enabled:true,until:null}]);
+ s.action(parent,'device-status',{id:device,enabled:0});
+ assert.deepEqual(s.gatewaySnapshot().devices,[{mac:'02:00:00:00:00:01',enabled:false,until:null}]);
+});
