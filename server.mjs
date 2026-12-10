@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openStore, Problem, need } from './lib/store.mjs';
@@ -21,6 +21,19 @@ async function body(req){
 }
 export function createApp({path=process.env.FQ_DB||'data/familyquest.sqlite',zone=process.env.FQ_TZ||'Africa/Johannesburg',secureCookie=process.env.FQ_SECURE_COOKIE==='1'}={}){
   const store=openStore(path,zone),attempts=new Map();
+  const snapshot=process.env.FQ_GATEWAY_SNAPSHOT;
+  const report=process.env.FQ_GATEWAY_REPORT;
+  function publish(){
+    if(!snapshot)return;
+    try{writeFileSync(snapshot+'.tmp',JSON.stringify(store.gatewaySnapshot()),{mode:0o600});renameSync(snapshot+'.tmp',snapshot)}catch(e){console.error('Gateway snapshot unavailable:',e.code||e.name)}
+  }
+  function gateway(){
+    if(!report)return {mode:'simulation',devices:[]};
+    try{const r=JSON.parse(readFileSync(report,'utf8'));if(Date.now()-r.generated>15000||r.generated>Date.now())return {mode:'unknown',devices:[]};return r}catch{return {mode:'unknown',devices:[]}}
+  }
+  publish();
+  const ticker=snapshot?setInterval(publish,3000):null;ticker?.unref();
+
   const cookie=(value,maxAge)=>'fq_session='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+maxAge+(secureCookie?'; Secure':'');
   const server=http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
@@ -32,7 +45,7 @@ export function createApp({path=process.env.FQ_DB||'data/familyquest.sqlite',zon
       if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){
         const [file,type]=files[url.pathname];res.writeHead(200,{'Content-Type':type});return res.end(readFileSync(new URL('./public/'+file,import.meta.url)));
       }
-      if(req.method==='GET'&&url.pathname==='/health')return send(200,{ok:true,mode:'simulation'});
+      if(req.method==='GET'&&url.pathname==='/health')return send(200,{ok:true,mode:gateway().mode});
       if(req.method==='POST'&&url.pathname==='/api/login'){
         const b=await body(req),key=req.socket.remoteAddress||'local',time=Date.now();
         for(const [k,v] of attempts)if(v.until<=time)attempts.delete(k);
@@ -47,11 +60,11 @@ export function createApp({path=process.env.FQ_DB||'data/familyquest.sqlite',zon
       }
       const actor=store.authenticate(token);
       need(actor,'Sign in required',401);
-      if(req.method==='GET'&&url.pathname==='/api/state')return send(200,store.state(actor));
+      if(req.method==='GET'&&url.pathname==='/api/state'){const g=gateway();return send(200,{...store.state(actor),mode:g.mode,gateway:actor.role==='parent'?g:undefined});}
       if(req.method==='POST'&&url.pathname.startsWith('/api/')){
         const b=await body(req);
         const current=store.authenticate(token);need(current,'Sign in required',401);
-        return send(200,store.action(current,url.pathname.slice(5),b));
+        const result=store.action(current,url.pathname.slice(5),b);publish();return send(200,result);
       }
       return send(404,{error:'Not found'});
     }catch(e){
@@ -61,6 +74,7 @@ export function createApp({path=process.env.FQ_DB||'data/familyquest.sqlite',zon
     }
   });
   server.requestTimeout=15000;server.headersTimeout=10000;
+  server.once('close',()=>{if(ticker)clearInterval(ticker)});
   return {server,store};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

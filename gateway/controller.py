@@ -256,6 +256,8 @@ def tick(last_managed):
     # Strict allowlist can survive a missing snapshot; pilot must not erase known denies.
     # If there is no known inventory after a restart, keep existing pilot rules intact.
     if a:
+        if not fresh and c["unknownPolicy"]=="allow":
+            raise ValueError("Pilot snapshot stale; existing timed permissions expire")
         if c["unknownPolicy"]=="allow" and not fresh and not last_managed:
             raise ValueError("Pilot inventory missing; previous rules retained")
         apply_rules(render_rules(c,neighbors,managed,grants))
