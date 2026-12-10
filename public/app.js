@@ -23,6 +23,7 @@ function showTab(next){tab=next;for(const p of document.querySelectorAll('[data-
 function ranks(){if(!state)return;const period=$('period').value;const rows=[...state.members].sort((a,b)=>b[period]-a[period]||a.name.localeCompare(b.name));list('ranks',rows,(m)=>item((rows.indexOf(m)+1)+'. '+m.name,m[period]+' XP · '+m.level+' · '+m.streak+' day streak '+m.badges.join(' · ')))}
 function render(){
   $('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;
+  $('gatewayNotice').textContent=({simulation:'Simulation only — no network access control.',observe:'Discovery only — firewall not armed.',trial:'Gateway trial — check physical connectivity.',active:'Gateway armed — check actual device connectivity.',unknown:'Gateway status unavailable; contact a parent.',error:'Gateway reports an error; contact a parent.'})[state.mode]||'Gateway status unknown';
   const parent=state.actor.role==='parent';$('adminTab').hidden=!parent;if(tab==='admin'&&!parent)tab='quests';showTab(tab);
   const me=state.members.find(m=>m.id===state.actor.id);$('hello').textContent='Hello, '+state.actor.name;$('balance').textContent=state.wallet.minutes+' min';$('level').textContent=me.level;$('streak').textContent=me.xp+' XP · '+me.streak+' day streak';
   ranks();
@@ -40,7 +41,10 @@ function render(){
   const enabled=state.accounts.filter(m=>m.enabled);select('choreMember',enabled);select('adjustMember',enabled);select('credentialMember',state.accounts);select('deviceOwner',enabled,true);
   list('accountList',state.accounts,m=>item(m.name,m.role+' · '+(m.username||'Credentials required')+' · '+(m.enabled?'Enabled':'Disabled'),m.id===state.actor.id?[]:[action(m.enabled?'Disable':'Enable','member-status',{id:m.id,enabled:m.enabled?0:1})]));
   list('templateList',state.templates,t=>item(t.title,name(t.member)+' · '+t.frequency,[action(t.enabled?'Pause':'Resume','template-status',{id:t.id,enabled:t.enabled?0:1})]));
-  list('deviceList',state.devices,d=>item(d.name,d.kind+' · '+(d.owner?name(d.owner):'Shared'),[action(d.enabled?'Disable':'Enable','device-status',{id:d.id,enabled:d.enabled?0:1})]));
+  select('bindingDevice',state.devices.filter(d=>!d.mac));
+  list('discoveredDevices',state.gateway?.devices||[],d=>item(d.mac,d.addresses.join(', ')));
+  $('gatewayDetails').textContent=state.gateway?.error||('Policy: '+(state.gateway?.unknownPolicy||'not configured'));
+  list('deviceList',state.devices,d=>item(d.name,d.kind+' · '+(d.owner?name(d.owner):'Shared')+' · '+(d.mac||'Unbound'),[action(d.enabled?'Disable':'Enable','device-status',{id:d.id,enabled:d.enabled?0:1})]));
   list('manageRewards',state.rewards,r=>item(r.title,r.cost+' minutes',[action(r.enabled?'Disable':'Enable','reward-status',{id:r.id,enabled:r.enabled?0:1})]));
   list('auditList',state.audit,a=>item(a.action,name(a.actor)+' · '+formatTime(a.created)));
   const f=$('settingsForm');if(!f.contains(document.activeElement)){f.elements.dailyCap.value=state.settings.dailyCap;const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');f.elements.start.value=clock(state.settings.startMinute);f.elements.end.value=clock(Math.min(state.settings.endMinute,1439))}
@@ -48,7 +52,7 @@ function render(){
 $('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login',Object.fromEntries(new FormData(e.currentTarget)));$('loginForm').reset();message('');await refresh()}catch(err){message(err.message)}};
 $('logout').onclick=async()=>{try{await api('logout',{});showLogin();message('Signed out')}catch(e){message(e.message)}};
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));$('period').onchange=ranks;
-bind('memberForm','members');bind('credentialsForm','credentials');bind('passwordForm','password');bind('choreForm','chores',['xp','minutes']);bind('adjustForm','adjust',['minutes']);bind('deviceForm','devices');bind('startForm','start-session',['minutes']);bind('rewardForm','rewards',['cost']);
+bind('memberForm','members');bind('credentialsForm','credentials');bind('passwordForm','password');bind('choreForm','chores',['xp','minutes']);bind('adjustForm','adjust',['minutes']);bind('deviceForm','devices');bind('bindingForm','device-binding');bind('startForm','start-session',['minutes']);bind('rewardForm','rewards',['cost']);
 bind('settingsForm','settings',['dailyCap'],b=>{const mins=s=>{const [h,m]=s.split(':').map(Number);return h*60+m};b.startMinute=mins(b.start);b.endMinute=mins(b.end)});
 refresh();setInterval(()=>{if(state&&!busy&&!document.hidden)refresh()},30000);
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{});

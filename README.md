@@ -1,6 +1,6 @@
 # FamilyQuest
 
-MIT-licensed, local-first family chores, leaderboard and recreational rewards for Raspberry Pi. Major-pass preview (0.5.0). Internet enforcement is **simulation only**.
+MIT-licensed, local-first family chores, leaderboard and recreational rewards for Raspberry Pi. Gateway preview (0.7.0). Live enforcement is opt-in and requires physical acceptance.
 
 ## Start locally
 
@@ -30,7 +30,7 @@ For household access, use an HTTPS reverse proxy on your trusted LAN with a cert
 - Responsive dashboard, web manifest and network-only service worker (HTTPS required for mobile installation; browser support varies).
 - Audit history, SQLite backup command and example hardened systemd service.
 
-Recurrences are generated on access for the current period only, not retroactively. Previous unfinished occurrences remain visible. A session reserves all requested minutes up front, stops without refund and is limited to one active device per member. Schedule changes apply to new sessions. Expiration is reconciled on API activity. Parent and child accounts can earn XP. Rewards are stored as minutes, not separate coins. No real network access changes occur.
+Recurrences are generated on access for the current period only, not retroactively. Previous unfinished occurrences remain visible. A session reserves all requested minutes up front, stops without refund and is limited to one active device per member. Schedule changes apply to new sessions. Expiration is reconciled on API activity. Parent and child accounts can earn XP. Rewards are stored as minutes, not separate coins. No network access changes occur unless a separate gateway controller is explicitly armed.
 
 ## Deployment and backup
 
@@ -40,6 +40,10 @@ Backup: node server.mjs backup /path/to/new-backup.sqlite (destination must not 
 
 ## Remaining before production
 
-Physical gateway validation and implementation; TLS configuration; security review, browser/mobile acceptance testing, administrative recovery tooling, reminder notifications, stronger recurring-task scheduling and automated update/restore tooling. Do not treat this preview as a production parental-control system.
+Physical gateway validation; TLS configuration; security review, browser/mobile acceptance testing, administrative recovery tooling, reminder notifications, stronger recurring-task scheduling and automated update/restore tooling. Do not treat this preview as a production parental-control system.
 
 MIT licence; existing attribution retained.
+
+## Optional gateway
+
+See [Gateway setup](docs/GATEWAY.md) and [physical acceptance](docs/ACCEPTANCE.md). Install from a reviewed checkout with `sudo bash scripts/install.sh`. The installer starts the web app only. Emergency disable: `sudo /opt/FamilyQuest/scripts/recover.sh bypass`. No WAN, DHCP, DNS or NAT changes are made automatically. Existing ad blocker compatibility checks are provided; no vendor API integration.
