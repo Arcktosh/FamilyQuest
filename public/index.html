@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FamilyQuest</title><style>
+*{box-sizing:border-box}body{font:16px system-ui;background:#101827;color:#e8efff;margin:0}main{max-width:1000px;margin:auto;padding:24px}h1{font-size:36px;margin-bottom:0}p{color:#aabbd0}section{background:#1c293c;border:1px solid #34445b;border-radius:16px;padding:20px;margin:18px 0}form{display:flex;gap:10px;flex-wrap:wrap}input,select,button{font:inherit;border-radius:8px;padding:10px;border:1px solid #52647c;background:#101827;color:white;max-width:100%}button{background:#245f56;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #73dac2}.item{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid #34445b}.muted{color:#aabbd0}.reward{color:#73dac2}#error{color:#ffb3b3}
+</style><main><h1>🏆 FamilyQuest</h1><p>Complete chores. Earn rewards. Level up together.</p><p>Local prototype — all controls are shared, no authentication or network enforcement.</p><div id="error" role="alert"></div>
+<section><h2>Leaderboard</h2><div id="members"></div><form id="memberForm"><input name="name" aria-label="Family member name" placeholder="Family member name" required maxlength="100"><button>Add member</button></form></section>
+<section><h2>Assign a quest</h2><form id="choreForm"><select name="member" id="memberSelect" aria-label="Assignee" required></select><input name="title" aria-label="Chore" placeholder="Chore" required maxlength="100"><label>XP <input name="xp" type="number" min="0" max="1000" value="10" required></label><label>Minutes <input name="minutes" type="number" min="0" max="1000" value="15" required></label><button>Assign</button></form></section>
+<section><h2>Family quests</h2><div id="chores"></div></section></main><script>
+const $=id=>document.getElementById(id);
+const node=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e};
+async function request(url,data){$('error').textContent='';try{const r=await fetch(url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});const s=await r.json();if(!r.ok)throw Error(s.error);render(s);return true}catch(e){$('error').textContent=e.message;return false}}
+function render(s){
+$('members').replaceChildren();const select=$('memberSelect'),prev=select.value;select.replaceChildren();
+s.members.forEach((m,i)=>{const row=node('div','','item');row.append(node('strong',(i+1)+'. '+m.name),node('span',m.xp+' XP · '+m.minutes+' min earned','reward'));$('members').append(row);const o=node('option',m.name);o.value=m.id;select.append(o)});
+if(s.members.some(m=>m.id===prev))select.value=prev;
+$('chores').replaceChildren();s.chores.forEach(c=>{const row=node('div','','item');const info=node('div','');info.append(node('strong',c.title),node('p',(s.members.find(m=>m.id===c.member)?.name||'')+' · '+c.xp+' XP · '+c.minutes+' min · '+c.status));row.append(info);const actions=node('div','');for(const [action,label] of c.status==='open'?[['submit','Complete']]:c.status==='pending'?[['approve','Approve'],['reject','Return']]:[]){const b=node('button',label);b.onclick=()=>request('/api/transition',{id:c.id,action});actions.append(b)}row.append(actions);$('chores').append(row)});
+}
+$('memberForm').onsubmit=async e=>{e.preventDefault();if(await request('/api/members',Object.fromEntries(new FormData(e.target))))e.target.reset()};
+$('choreForm').onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target));b.xp=Number(b.xp);b.minutes=Number(b.minutes);await request('/api/chores',b)};
+request('/api/state');
+</script></html>
