@@ -1,0 +1,6 @@
+{
+  "lan": "SET_LAN",
+  "wan": "SET_WAN",
+  "unknownPolicy": "allow",
+  "bypass": []
+}
